@@ -49,10 +49,33 @@ struct ClaudeUsageData: Codable {
 		return (used / limit) * 100.0
 	}
 
-	/// Formatted extra usage subtitle (e.g. "1.23 / 5.00 USD")
+	/// Formatted extra usage subtitle (e.g. "£1.23 / £5.00")
 	var extraUsageSubtitle: String? {
 		guard let used = costUsed, let limit = costLimit, let currency = costCurrency, limit > 0 else { return nil }
-		return String(format: "%.2f / %.2f %@", used / 100.0, limit / 100.0, currency.uppercased())
+		let sym = Self.currencySymbol(for: currency)
+		return "\(sym)\(Self.fmtCurrency(used / 100.0)) / \(sym)\(Self.fmtCurrency(limit / 100.0))"
+	}
+
+	private static func fmtCurrency(_ value: Double) -> String {
+		if value == value.rounded() {
+			return String(format: "%.0f", value)
+		}
+		return String(format: "%.2f", value)
+	}
+
+	private static func currencySymbol(for code: String) -> String {
+		switch code.lowercased() {
+		case "usd": return "$"
+		case "gbp": return "£"
+		case "eur": return "€"
+		case "jpy", "cny": return "¥"
+		case "krw": return "₩"
+		case "inr": return "₹"
+		case "cad", "aud", "nzd", "sgd", "hkd": return "$"
+		case "chf": return "CHF "
+		case "brl": return "R$"
+		default: return code.uppercased() + " "
+		}
 	}
 
 	static let empty = ClaudeUsageData(

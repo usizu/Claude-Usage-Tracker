@@ -21,78 +21,139 @@ struct WidgetEntryView: View {
 	}
 }
 
-// MARK: - Lock Screen: Rectangular (3 lines)
+// MARK: - Layout toggle
+
+/// When true, show all 4 metrics (Session, Weekly, Sonnet, Extra) instead of 3.
+/// Extra usage row only appears when the account has overage enabled.
+private let showAllMetrics = true
+
+/// Bump this when iterating on widget layout to confirm refreshes.
+private let widgetVersion = "10"
+
+// MARK: - Lock Screen: Rectangular
 
 struct RectangularWidgetView: View {
 	let usage: ClaudeUsageData?
 
 	var body: some View {
 		if let usage {
-			VStack(alignment: .leading, spacing: 2) {
-				HStack(spacing: 4) {
-					Text("Session")
-						.font(.caption2)
-						.frame(width: 48, alignment: .leading)
-					if let cd = countdown(usage.sessionResetTime) {
-						Text("\(fmt(usage.effectiveSessionPercentage))%")
-							.font(.caption2.bold().monospacedDigit())
-						Text(cd)
-							.font(.caption2.monospacedDigit())
-							.frame(maxWidth: .infinity, alignment: .trailing)
-					} else {
-						Text("reset")
-							.font(.caption2)
-							.foregroundStyle(.secondary)
-					}
-				}
-
-				HStack(spacing: 4) {
-					Text("Weekly")
-						.font(.caption2)
-						.frame(width: 48, alignment: .leading)
-					if let cd = countdown(usage.weeklyResetTime) {
-						Text("\(fmt(usage.weeklyPercentage))%")
-							.font(.caption2.bold().monospacedDigit())
-						Text(cd)
-							.font(.caption2.monospacedDigit())
-							.frame(maxWidth: .infinity, alignment: .trailing)
-					} else {
-						Text("reset")
-							.font(.caption2)
-							.foregroundStyle(.secondary)
-					}
-				}
-
-				HStack(spacing: 4) {
-					if usage.hasExtraUsage {
-						Text("Extra")
-							.font(.caption2)
-							.frame(width: 48, alignment: .leading)
-						Text("\(fmt(usage.extraUsagePercentage))%")
-							.font(.caption2.bold().monospacedDigit())
-					} else {
-						Text("Sonnet")
-							.font(.caption2)
-							.frame(width: 48, alignment: .leading)
-						Text("\(fmt(usage.sonnetWeeklyPercentage))%")
-							.font(.caption2.bold().monospacedDigit())
-					}
-					Spacer()
-					Text(lastUpdatedLabel(usage.lastUpdated))
-						.font(.system(size: 7).monospacedDigit())
-						.foregroundStyle(.secondary)
-					Button(intent: RefreshButtonIntent()) {
-						Image(systemName: "arrow.clockwise")
-							.font(.caption2)
-					}
-					.buttonStyle(.plain)
-				}
+			if showAllMetrics && usage.hasExtraUsage {
+				rectangularFourRow(usage)
+			} else {
+				rectangularThreeRow(usage)
 			}
 		} else {
 			Text("No data — open app")
 				.font(.caption2)
 		}
 	}
+
+	private let compactFont: Font = .system(size: 9)
+
+	private func rectangularFourRow(_ usage: ClaudeUsageData) -> some View {
+		VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 0) {
+				metricPair("S", pct: usage.effectiveSessionPercentage, resetTime: usage.sessionResetTime)
+				metricPair("W", pct: usage.weeklyPercentage, resetTime: usage.weeklyResetTime)
+			}
+
+			HStack(spacing: 0) {
+				metricPair("So", pct: usage.sonnetWeeklyPercentage, resetTime: nil)
+				metricPair("Ex", pct: usage.extraUsagePercentage, resetTime: nil)
+			}
+
+			HStack {
+				Text("v\(widgetVersion)")
+					.foregroundStyle(.quaternary)
+				Spacer()
+				Text(lastUpdatedLabel(usage.lastUpdated))
+					.monospacedDigit()
+					.foregroundStyle(.secondary)
+			}
+			.font(.system(size: 9))
+		}
+	}
+
+	private func metricPair(_ label: String, pct: Double, resetTime: Date?) -> some View {
+		HStack(spacing: 2) {
+			Text(label)
+				.foregroundStyle(.secondary)
+			if let resetTime, countdown(resetTime) == nil {
+				Text("—")
+					.foregroundStyle(.secondary)
+			} else {
+				Text("\(fmt(pct))%")
+					.bold()
+					.monospacedDigit()
+			}
+			if let resetTime, let cd = countdown(resetTime) {
+				Text(cd)
+					.monospacedDigit()
+					.foregroundStyle(.secondary)
+			}
+		}
+		.font(compactFont)
+		.frame(maxWidth: .infinity, alignment: .leading)
+	}
+
+	private func rectangularThreeRow(_ usage: ClaudeUsageData) -> some View {
+		VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 4) {
+				Text("Session")
+					.font(.caption2)
+					.frame(width: 48, alignment: .leading)
+				if let cd = countdown(usage.sessionResetTime) {
+					Text("\(fmt(usage.effectiveSessionPercentage))%")
+						.font(.caption2.bold().monospacedDigit())
+					Text(cd)
+						.font(.caption2.monospacedDigit())
+						.frame(maxWidth: .infinity, alignment: .trailing)
+				} else {
+					Text("reset")
+						.font(.caption2)
+						.foregroundStyle(.secondary)
+				}
+			}
+
+			HStack(spacing: 4) {
+				Text("Weekly")
+					.font(.caption2)
+					.frame(width: 48, alignment: .leading)
+				if let cd = countdown(usage.weeklyResetTime) {
+					Text("\(fmt(usage.weeklyPercentage))%")
+						.font(.caption2.bold().monospacedDigit())
+					Text(cd)
+						.font(.caption2.monospacedDigit())
+						.frame(maxWidth: .infinity, alignment: .trailing)
+				} else {
+					Text("reset")
+						.font(.caption2)
+						.foregroundStyle(.secondary)
+				}
+			}
+
+			HStack(spacing: 4) {
+				if usage.hasExtraUsage {
+					Text("Extra")
+						.font(.caption2)
+						.frame(width: 48, alignment: .leading)
+					Text("\(fmt(usage.extraUsagePercentage))%")
+						.font(.caption2.bold().monospacedDigit())
+				} else {
+					Text("Sonnet")
+						.font(.caption2)
+						.frame(width: 48, alignment: .leading)
+					Text("\(fmt(usage.sonnetWeeklyPercentage))%")
+						.font(.caption2.bold().monospacedDigit())
+				}
+				Spacer()
+				Text(lastUpdatedLabel(usage.lastUpdated))
+					.font(.system(size: 7).monospacedDigit())
+					.foregroundStyle(.secondary)
+			}
+		}
+	}
+
 }
 
 // MARK: - Lock Screen: Inline (single line)
@@ -102,7 +163,9 @@ struct InlineWidgetView: View {
 
 	var body: some View {
 		if let usage {
-			if usage.hasExtraUsage {
+			if showAllMetrics && usage.hasExtraUsage {
+				Text("S:\(fmt(usage.effectiveSessionPercentage)) W:\(fmt(usage.weeklyPercentage)) So:\(fmt(usage.sonnetWeeklyPercentage)) Ex:\(fmt(usage.extraUsagePercentage))")
+			} else if usage.hasExtraUsage {
 				Text("S:\(fmt(usage.effectiveSessionPercentage))% W:\(fmt(usage.weeklyPercentage))% Ex:\(fmt(usage.extraUsagePercentage))%")
 			} else {
 				Text("S:\(fmt(usage.effectiveSessionPercentage))% W:\(fmt(usage.weeklyPercentage))% Son:\(fmt(usage.sonnetWeeklyPercentage))%")
@@ -120,47 +183,11 @@ struct SmallWidgetView: View {
 
 	var body: some View {
 		if let usage {
-			VStack(alignment: .leading, spacing: 8) {
-				HStack {
-					Text("Claude")
-						.font(.caption.bold())
-					Spacer()
-					Text(lastUpdatedLabel(usage.lastUpdated))
-						.font(.system(size: 8).monospacedDigit())
-						.foregroundStyle(.secondary)
-					Button(intent: RefreshButtonIntent()) {
-						Image(systemName: "arrow.clockwise")
-							.font(.caption2)
-					}
-					.buttonStyle(.plain)
-				}
-
-				UsageRow(
-					label: "Session",
-					pct: usage.effectiveSessionPercentage,
-					resetTime: usage.sessionResetTime
-				)
-				UsageRow(
-					label: "Weekly",
-					pct: usage.weeklyPercentage,
-					resetTime: usage.weeklyResetTime
-				)
-				if usage.hasExtraUsage {
-					UsageRow(
-						label: "Extra",
-						pct: usage.extraUsagePercentage,
-						subtitle: usage.extraUsageSubtitle,
-						resetTime: nil
-					)
-				} else {
-					UsageRow(
-						label: "Sonnet",
-						pct: usage.sonnetWeeklyPercentage,
-						resetTime: usage.sonnetWeeklyResetTime
-					)
-				}
+			if showAllMetrics && usage.hasExtraUsage {
+				fourRowLayout(usage)
+			} else {
+				threeRowLayout(usage)
 			}
-			.font(.caption2)
 		} else {
 			VStack(spacing: 8) {
 				Image(systemName: "chart.bar.fill")
@@ -170,6 +197,132 @@ struct SmallWidgetView: View {
 					.multilineTextAlignment(.center)
 			}
 		}
+	}
+
+	private func header(_ usage: ClaudeUsageData) -> some View {
+		HStack {
+			Text("Claude")
+				.font(.caption.bold())
+			Text("v\(widgetVersion)")
+				.font(.system(size: 7))
+				.foregroundStyle(.quaternary)
+			Spacer()
+			Text(lastUpdatedLabel(usage.lastUpdated))
+				.font(.system(size: 8).monospacedDigit())
+				.foregroundStyle(.secondary)
+		}
+	}
+
+	private func threeRowLayout(_ usage: ClaudeUsageData) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			header(usage)
+
+			UsageRow(
+				label: "Session",
+				pct: usage.effectiveSessionPercentage,
+				resetTime: usage.sessionResetTime
+			)
+			UsageRow(
+				label: "Weekly",
+				pct: usage.weeklyPercentage,
+				resetTime: usage.weeklyResetTime
+			)
+			if usage.hasExtraUsage {
+				UsageRow(
+					label: "Extra",
+					pct: usage.extraUsagePercentage,
+					subtitle: usage.extraUsageSubtitle,
+					resetTime: nil
+				)
+			} else {
+				UsageRow(
+					label: "Sonnet",
+					pct: usage.sonnetWeeklyPercentage,
+					resetTime: usage.sonnetWeeklyResetTime
+				)
+			}
+		}
+		.font(.caption2)
+	}
+
+	private func fourRowLayout(_ usage: ClaudeUsageData) -> some View {
+		VStack(alignment: .leading, spacing: 6) {
+			header(usage)
+
+			CompactUsageRow(
+				label: "Session",
+				pct: usage.effectiveSessionPercentage,
+				resetTime: usage.sessionResetTime
+			)
+			CompactUsageRow(
+				label: "Weekly",
+				pct: usage.weeklyPercentage,
+				resetTime: usage.weeklyResetTime
+			)
+			CompactUsageRow(
+				label: "Sonnet",
+				pct: usage.sonnetWeeklyPercentage,
+				resetTime: usage.sonnetWeeklyResetTime
+			)
+			CompactUsageRow(
+				label: "Extra",
+				pct: usage.extraUsagePercentage,
+				resetTime: nil,
+				trailingText: usage.extraUsageSubtitle
+			)
+		}
+		.font(.caption2)
+	}
+}
+
+/// Minimal row for 4-row small widget: label + % + countdown on one line with progress bar.
+struct CompactUsageRow: View {
+	let label: String
+	let pct: Double
+	let resetTime: Date?
+	var trailingText: String? = nil
+
+	private var isExpired: Bool {
+		guard let resetTime else { return false }
+		return resetTime <= Date()
+	}
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 1) {
+			HStack {
+				Text(label)
+					.foregroundStyle(.secondary)
+				if !isExpired {
+					if let trailingText {
+						Text(trailingText)
+							.font(.system(size: 9))
+							.foregroundStyle(.tertiary)
+					} else if let resetTime, let cd = countdown(resetTime) {
+						Text(cd)
+							.font(.system(size: 9).monospacedDigit())
+							.foregroundStyle(.tertiary)
+					}
+				}
+				Spacer()
+				if isExpired {
+					Text("reset")
+						.foregroundStyle(.secondary)
+				} else {
+					Text("\(fmt(pct))%")
+						.bold()
+						.monospacedDigit()
+						.foregroundStyle(colorForPct(pct))
+				}
+			}
+			ProgressView(value: isExpired ? 0 : min(pct, 100), total: 100)
+				.tint(isExpired ? .secondary : colorForPct(pct))
+		}
+	}
+
+	private func colorForPct(_ p: Double) -> Color {
+		if p < 50 { return .green }
+		if p < 80 { return .orange }
+		return .red
 	}
 }
 
