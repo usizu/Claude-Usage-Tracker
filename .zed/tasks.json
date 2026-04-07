@@ -1,0 +1,16 @@
+[
+	{
+		"label": "iOS: Deploy to Device (Debug)",
+		"command": "./iOS/scripts/deploy-ios.sh",
+		"args": ["Debug"],
+		"use_new_terminal": true,
+		"allow_concurrent_runs": false
+	},
+	{
+		"label": "iOS: Deploy to Device (Release)",
+		"command": "./iOS/scripts/deploy-ios.sh",
+		"args": ["Release"],
+		"use_new_terminal": true,
+		"allow_concurrent_runs": false
+	}
+]
