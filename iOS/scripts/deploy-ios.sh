@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploy ClaudeUsageWidget to a connected iOS device
+# Deploy ClaudeUsageWidget to a connected iOS device (USB or WiFi)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -8,6 +8,7 @@ SCHEME="ClaudeUsageApp"
 PROJECT="ClaudeUsageWidget.xcodeproj"
 DERIVED_DATA="DerivedData/cli-build"
 CONFIGURATION="${1:-Debug}"
+DEVICE_NAME="${2:-}"
 
 echo "==> Building $SCHEME ($CONFIGURATION)..."
 xcodebuild \
@@ -26,7 +27,24 @@ if [ -z "$APP_PATH" ]; then
 	exit 1
 fi
 
-echo "==> Deploying $APP_PATH to device..."
-ios-deploy --bundle "$APP_PATH"
+# Pick device — use name if provided, otherwise auto-select the first iPhone
+if [ -n "$DEVICE_NAME" ]; then
+	DEVICE_ID=$(xcrun devicectl list devices 2>/dev/null | grep -i "$DEVICE_NAME" | awk '{print $3}' | head -1)
+	if [ -z "$DEVICE_ID" ]; then
+		echo "ERROR: No device matching '$DEVICE_NAME' found"
+		xcrun devicectl list devices
+		exit 1
+	fi
+else
+	DEVICE_ID=$(xcrun devicectl list devices 2>/dev/null | grep -i "iPhone" | awk '{print $3}' | head -1)
+	if [ -z "$DEVICE_ID" ]; then
+		echo "ERROR: No iPhone found. Available devices:"
+		xcrun devicectl list devices
+		exit 1
+	fi
+fi
+
+echo "==> Installing $APP_PATH on device $DEVICE_ID..."
+xcrun devicectl device install app --device "$DEVICE_ID" "$APP_PATH"
 
 echo "==> Done!"
