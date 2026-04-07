@@ -64,11 +64,19 @@ struct RectangularWidgetView: View {
 				}
 
 				HStack(spacing: 4) {
-					Text("Sonnet")
-						.font(.caption2)
-						.frame(width: 48, alignment: .leading)
-					Text("\(fmt(usage.sonnetWeeklyPercentage))%")
-						.font(.caption2.bold().monospacedDigit())
+					if usage.hasExtraUsage {
+						Text("Extra")
+							.font(.caption2)
+							.frame(width: 48, alignment: .leading)
+						Text("\(fmt(usage.extraUsagePercentage))%")
+							.font(.caption2.bold().monospacedDigit())
+					} else {
+						Text("Sonnet")
+							.font(.caption2)
+							.frame(width: 48, alignment: .leading)
+						Text("\(fmt(usage.sonnetWeeklyPercentage))%")
+							.font(.caption2.bold().monospacedDigit())
+					}
 					Spacer()
 					Text(lastUpdatedLabel(usage.lastUpdated))
 						.font(.system(size: 7).monospacedDigit())
@@ -94,7 +102,11 @@ struct InlineWidgetView: View {
 
 	var body: some View {
 		if let usage {
-			Text("S:\(fmt(usage.effectiveSessionPercentage))% W:\(fmt(usage.weeklyPercentage))% Son:\(fmt(usage.sonnetWeeklyPercentage))%")
+			if usage.hasExtraUsage {
+				Text("S:\(fmt(usage.effectiveSessionPercentage))% W:\(fmt(usage.weeklyPercentage))% Ex:\(fmt(usage.extraUsagePercentage))%")
+			} else {
+				Text("S:\(fmt(usage.effectiveSessionPercentage))% W:\(fmt(usage.weeklyPercentage))% Son:\(fmt(usage.sonnetWeeklyPercentage))%")
+			}
 		} else {
 			Text("Claude — no data")
 		}
@@ -133,11 +145,20 @@ struct SmallWidgetView: View {
 					pct: usage.weeklyPercentage,
 					resetTime: usage.weeklyResetTime
 				)
-				UsageRow(
-					label: "Sonnet",
-					pct: usage.sonnetWeeklyPercentage,
-					resetTime: usage.sonnetWeeklyResetTime
-				)
+				if usage.hasExtraUsage {
+					UsageRow(
+						label: "Extra",
+						pct: usage.extraUsagePercentage,
+						subtitle: usage.extraUsageSubtitle,
+						resetTime: nil
+					)
+				} else {
+					UsageRow(
+						label: "Sonnet",
+						pct: usage.sonnetWeeklyPercentage,
+						resetTime: usage.sonnetWeeklyResetTime
+					)
+				}
 			}
 			.font(.caption2)
 		} else {
@@ -155,6 +176,7 @@ struct SmallWidgetView: View {
 struct UsageRow: View {
 	let label: String
 	let pct: Double
+	var subtitle: String? = nil
 	let resetTime: Date?
 
 	private var isExpired: Bool {
@@ -185,7 +207,11 @@ struct UsageRow: View {
 				ProgressView(value: min(pct, 100), total: 100)
 					.tint(colorForPct(pct))
 			}
-			if let resetTime, let cd = countdown(resetTime) {
+			if let subtitle {
+				Text(subtitle)
+					.font(.system(size: 9))
+					.foregroundStyle(.tertiary)
+			} else if let resetTime, let cd = countdown(resetTime) {
 				Text(cd)
 					.font(.system(size: 9).monospacedDigit())
 					.foregroundStyle(.tertiary)

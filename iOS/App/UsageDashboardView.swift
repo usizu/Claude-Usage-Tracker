@@ -7,31 +7,47 @@ struct UsageDashboardView: View {
 		NavigationStack {
 			ScrollView {
 				if let usage = viewModel.usage {
-					VStack(spacing: 16) {
-						UsageCard(
-							title: "Session (5h)",
-							percentage: usage.effectiveSessionPercentage,
-							resetTime: usage.sessionResetTime,
-							tint: colorForPercentage(usage.effectiveSessionPercentage)
-						)
+					TimelineView(.periodic(from: .now, by: 30)) { context in
+						VStack(spacing: 16) {
+							UsageCard(
+								title: "Session (5h)",
+								percentage: usage.sessionResetTime > context.date ? usage.sessionPercentage : 0,
+								resetTime: usage.sessionResetTime,
+								now: context.date,
+								tint: colorForPercentage(usage.sessionResetTime > context.date ? usage.sessionPercentage : 0)
+							)
 
-						UsageCard(
-							title: "Weekly",
-							percentage: usage.weeklyPercentage,
-							resetTime: usage.weeklyResetTime,
-							tint: colorForPercentage(usage.weeklyPercentage)
-						)
+							UsageCard(
+								title: "Weekly",
+								percentage: usage.weeklyPercentage,
+								resetTime: usage.weeklyResetTime,
+								now: context.date,
+								tint: colorForPercentage(usage.weeklyPercentage)
+							)
 
-						UsageCard(
-							title: "Sonnet Weekly",
-							percentage: usage.sonnetWeeklyPercentage,
-							resetTime: usage.sonnetWeeklyResetTime,
-							tint: colorForPercentage(usage.sonnetWeeklyPercentage)
-						)
+							UsageCard(
+								title: "Sonnet Weekly",
+								percentage: usage.sonnetWeeklyPercentage,
+								resetTime: usage.sonnetWeeklyResetTime,
+								now: context.date,
+								tint: colorForPercentage(usage.sonnetWeeklyPercentage)
+							)
 
-						Text("Last updated \(usage.lastUpdated.formatted(.relative(presentation: .named)))")
-							.font(.caption2)
-							.foregroundStyle(.tertiary)
+							if usage.hasExtraUsage {
+								UsageCard(
+									title: "Extra Usage",
+									percentage: usage.extraUsagePercentage,
+									subtitle: usage.extraUsageSubtitle,
+									resetTime: nil,
+									now: context.date,
+									tint: colorForPercentage(usage.extraUsagePercentage)
+								)
+							}
+
+							Text("Last updated \(usage.lastUpdated.formatted(.relative(presentation: .named)))")
+								.font(.caption2)
+								.foregroundStyle(.tertiary)
+						}
 					}
 					.padding()
 				} else {
@@ -93,32 +109,56 @@ struct UsageDashboardView: View {
 struct UsageCard: View {
 	let title: String
 	let percentage: Double
+	var subtitle: String? = nil
 	let resetTime: Date?
+	let now: Date
 	let tint: Color
+
+	private var isExpired: Bool {
+		guard let resetTime else { return false }
+		return resetTime <= now
+	}
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 12) {
 			HStack {
-				Text(title)
-					.font(.headline)
+				VStack(alignment: .leading, spacing: 2) {
+					Text(title)
+						.font(.headline)
+					if let subtitle {
+						Text(subtitle)
+							.font(.caption)
+							.foregroundStyle(.secondary)
+					}
+				}
 				Spacer()
-				Text("\(fmt(percentage))% used")
-					.font(.title3.bold().monospacedDigit())
-					.foregroundStyle(tint)
+				if isExpired {
+					Text("0% used")
+						.font(.title3.bold().monospacedDigit())
+						.foregroundStyle(.secondary)
+				} else {
+					Text("\(fmt(percentage))% used")
+						.font(.title3.bold().monospacedDigit())
+						.foregroundStyle(tint)
+				}
 			}
 
-			ProgressView(value: min(percentage, 100), total: 100)
-				.tint(tint)
+			if isExpired {
+				ProgressView(value: 0, total: 100)
+					.tint(.secondary)
+			} else {
+				ProgressView(value: min(percentage, 100), total: 100)
+					.tint(tint)
+			}
 
 			if let resetTime {
 				HStack {
 					Image(systemName: "clock")
 						.font(.caption2)
-					if resetTime > Date() {
-						Text("Resets ") + Text(resetTime, style: .relative) + Text(" from now")
-					} else {
+					if isExpired {
 						Text("Reset window expired")
-							.foregroundStyle(.secondary)
+					} else {
+						Text("Resets in \(countdownString(to: resetTime, from: now))")
 					}
 				}
 				.font(.caption)
@@ -128,6 +168,22 @@ struct UsageCard: View {
 		.padding()
 		.background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
 	}
+}
+
+private func countdownString(to date: Date, from now: Date) -> String {
+	let remaining = date.timeIntervalSince(now)
+	if remaining <= 0 { return "now" }
+	let h = Int(remaining) / 3600
+	let m = (Int(remaining) % 3600) / 60
+	if h >= 24 {
+		let d = h / 24
+		let rh = h % 24
+		return rh > 0 ? "\(d)d \(rh)h" : "\(d)d"
+	}
+	if h > 0 {
+		return m > 0 ? "\(h)h \(m)m" : "\(h)h"
+	}
+	return "\(m)m"
 }
 
 private func fmt(_ value: Double) -> String {
