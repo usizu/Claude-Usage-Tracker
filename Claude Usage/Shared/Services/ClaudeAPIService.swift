@@ -450,120 +450,155 @@ class ClaudeAPIService: APIServiceProtocol {
         return try parseUsageResponse(data)
     }
 
+    /// Fetches usage via claude.ai session key with org ID and optional overage data
+    private func fetchClaudeAIUsage(sessionKey: String) async throws -> ClaudeUsage {
+        let orgId = try await fetchOrganizationId(sessionKey: sessionKey)
+
+        async let usageDataTask = performRequest(endpoint: "/organizations/\(orgId)/usage", sessionKey: sessionKey)
+
+        let checkOverage = ProfileManager.shared.activeProfile?.checkOverageLimitEnabled ?? true
+        async let overageDataTask: Data? = checkOverage ? performRequest(endpoint: "/organizations/\(orgId)/overage_spend_limit", sessionKey: sessionKey) : nil
+        async let creditGrantTask: Data? = checkOverage ? performRequest(endpoint: "/organizations/\(orgId)/overage_credit_grant", sessionKey: sessionKey) : nil
+
+        let usageData = try await usageDataTask
+        var claudeUsage = try parseUsageResponse(usageData)
+
+        if checkOverage,
+           let data = try? await overageDataTask,
+           let overage = try? JSONDecoder().decode(OverageSpendLimitResponse.self, from: data),
+           overage.isEnabled == true {
+            claudeUsage.costUsed = overage.usedCredits
+            claudeUsage.costLimit = overage.monthlyCreditLimit
+            claudeUsage.costCurrency = overage.currency
+        }
+
+        if checkOverage,
+           let creditData = try? await creditGrantTask,
+           let creditGrant = try? JSONDecoder().decode(OverageCreditGrantResponse.self, from: creditData) {
+            claudeUsage.overageBalance = creditGrant.remainingBalance
+            claudeUsage.overageBalanceCurrency = creditGrant.currency
+        }
+
+        return claudeUsage
+    }
+
+    /// Fetches usage via CLI OAuth token using Messages API rate limit headers
+    private func fetchCLIOAuthUsage(auth: AuthenticationType) async throws -> ClaudeUsage {
+        LoggingService.shared.log("ClaudeAPIService: Fetching usage via Messages API headers (OAuth)")
+
+        guard let url = URL(string: "https://api.anthropic.com/v1/messages") else {
+            throw AppError(
+                code: .urlMalformed,
+                message: "Invalid Messages API endpoint",
+                isRecoverable: false
+            )
+        }
+
+        var request = buildAuthenticatedRequest(url: url, auth: auth)
+        request.httpMethod = "POST"
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.timeoutInterval = 30
+
+        let body: [String: Any] = [
+            "model": "claude-haiku-4-5-20251001",
+            "max_tokens": 1,
+            "messages": [["role": "user", "content": "hi"]]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let startTime = Date()
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            let duration = Date().timeIntervalSince(startTime)
+            NetworkLoggerService.shared.logRequest(
+                url: url.absoluteString,
+                method: "POST",
+                requestBody: request.httpBody,
+                responseData: nil,
+                statusCode: nil,
+                duration: duration,
+                error: error
+            )
+            throw error
+        }
+
+        let duration = Date().timeIntervalSince(startTime)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw AppError(
+                code: .apiInvalidResponse,
+                message: "Invalid response from Messages API",
+                isRecoverable: true
+            )
+        }
+
+        NetworkLoggerService.shared.logRequest(
+            url: url.absoluteString,
+            method: "POST",
+            requestBody: request.httpBody,
+            responseData: data,
+            statusCode: httpResponse.statusCode,
+            duration: duration,
+            error: nil
+        )
+
+        guard httpResponse.statusCode == 200 else {
+            let responsePreview = String(data: data, encoding: .utf8)?.prefix(200) ?? "Unable to read response"
+            throw AppError(
+                code: .apiUnauthorized,
+                message: "OAuth Messages API request failed",
+                technicalDetails: "Status: \(httpResponse.statusCode)\nResponse: \(responsePreview)",
+                isRecoverable: true,
+                recoverySuggestion: "Please re-sync your CLI account in Settings"
+            )
+        }
+
+        return parseUsageFromRateLimitHeaders(httpResponse)
+    }
+
+    /// Gets a CLI OAuth auth type if available, skipping the primary session key
+    private func getCLIOAuthFallback() -> AuthenticationType? {
+        guard let activeProfile = ProfileManager.shared.activeProfile else { return nil }
+
+        // Try saved CLI OAuth token
+        if let cliJSON = activeProfile.cliCredentialsJSON,
+           !ClaudeCodeSyncService.shared.isTokenExpired(cliJSON),
+           let accessToken = ClaudeCodeSyncService.shared.extractAccessToken(from: cliJSON) {
+            return .cliOAuth(accessToken)
+        }
+
+        // Try system Keychain CLI credentials
+        if let systemCredentials = try? ClaudeCodeSyncService.shared.readSystemCredentials(),
+           !ClaudeCodeSyncService.shared.isTokenExpired(systemCredentials),
+           let accessToken = ClaudeCodeSyncService.shared.extractAccessToken(from: systemCredentials) {
+            return .cliOAuth(accessToken)
+        }
+
+        return nil
+    }
+
     /// Fetches real usage data from Claude's API
+    /// Falls back to CLI OAuth if claude.ai session key returns 401/403
     func fetchUsageData() async throws -> ClaudeUsage {
         let auth = try getAuthentication()
 
         switch auth {
         case .claudeAISession(let sessionKey):
-            // Use existing claude.ai flow
-            let orgId = try await fetchOrganizationId(sessionKey: sessionKey)
-
-            async let usageDataTask = performRequest(endpoint: "/organizations/\(orgId)/usage", sessionKey: sessionKey)
-
-            // Use active profile's checkOverageLimitEnabled setting
-            let checkOverage = ProfileManager.shared.activeProfile?.checkOverageLimitEnabled ?? true
-            async let overageDataTask: Data? = checkOverage ? performRequest(endpoint: "/organizations/\(orgId)/overage_spend_limit", sessionKey: sessionKey) : nil
-            async let creditGrantTask: Data? = checkOverage ? performRequest(endpoint: "/organizations/\(orgId)/overage_credit_grant", sessionKey: sessionKey) : nil
-
-            let usageData = try await usageDataTask
-            var claudeUsage = try parseUsageResponse(usageData)
-
-            if checkOverage,
-               let data = try? await overageDataTask,
-               let overage = try? JSONDecoder().decode(OverageSpendLimitResponse.self, from: data),
-               overage.isEnabled == true {
-                claudeUsage.costUsed = overage.usedCredits
-                claudeUsage.costLimit = overage.monthlyCreditLimit
-                claudeUsage.costCurrency = overage.currency
-            }
-
-            if checkOverage,
-               let creditData = try? await creditGrantTask,
-               let creditGrant = try? JSONDecoder().decode(OverageCreditGrantResponse.self, from: creditData) {
-                claudeUsage.overageBalance = creditGrant.remainingBalance
-                claudeUsage.overageBalanceCurrency = creditGrant.currency
-            }
-
-            return claudeUsage
-
-        case .cliOAuth:
-            // The dedicated OAuth usage endpoint (api.anthropic.com/api/oauth/usage) is disabled.
-            // Instead, make a minimal Messages API call and extract usage from response headers.
-            LoggingService.shared.log("ClaudeAPIService: Fetching usage via Messages API headers (OAuth)")
-
-            guard let url = URL(string: "https://api.anthropic.com/v1/messages") else {
-                throw AppError(
-                    code: .urlMalformed,
-                    message: "Invalid Messages API endpoint",
-                    isRecoverable: false
-                )
-            }
-
-            var request = buildAuthenticatedRequest(url: url, auth: auth)
-            request.httpMethod = "POST"
-            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            request.timeoutInterval = 30
-
-            // Minimal request: cheapest model, 1 token, to get rate limit headers
-            let body: [String: Any] = [
-                "model": "claude-haiku-4-5-20251001",
-                "max_tokens": 1,
-                "messages": [["role": "user", "content": "hi"]]
-            ]
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-            let startTime = Date()
-            let (data, response): (Data, URLResponse)
             do {
-                (data, response) = try await URLSession.shared.data(for: request)
-            } catch {
-                let duration = Date().timeIntervalSince(startTime)
-                NetworkLoggerService.shared.logRequest(
-                    url: url.absoluteString,
-                    method: "POST",
-                    requestBody: request.httpBody,
-                    responseData: nil,
-                    statusCode: nil,
-                    duration: duration,
-                    error: error
-                )
+                return try await fetchClaudeAIUsage(sessionKey: sessionKey)
+            } catch let error as AppError where error.code == .apiUnauthorized {
+                // Session key failed with 401/403 — try CLI OAuth fallback before giving up
+                if let fallbackAuth = getCLIOAuthFallback() {
+                    LoggingService.shared.log("ClaudeAPIService: claude.ai session returned 401, falling back to CLI OAuth")
+                    return try await fetchCLIOAuthUsage(auth: fallbackAuth)
+                }
                 throw error
             }
 
-            let duration = Date().timeIntervalSince(startTime)
-
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw AppError(
-                    code: .apiInvalidResponse,
-                    message: "Invalid response from Messages API",
-                    isRecoverable: true
-                )
-            }
-
-            // Log to NetworkLoggerService
-            NetworkLoggerService.shared.logRequest(
-                url: url.absoluteString,
-                method: "POST",
-                requestBody: request.httpBody,
-                responseData: data,
-                statusCode: httpResponse.statusCode,
-                duration: duration,
-                error: nil
-            )
-
-            guard httpResponse.statusCode == 200 else {
-                let responsePreview = String(data: data, encoding: .utf8)?.prefix(200) ?? "Unable to read response"
-                throw AppError(
-                    code: .apiUnauthorized,
-                    message: "OAuth Messages API request failed",
-                    technicalDetails: "Status: \(httpResponse.statusCode)\nResponse: \(responsePreview)",
-                    isRecoverable: true,
-                    recoverySuggestion: "Please re-sync your CLI account in Settings"
-                )
-            }
-
-            return parseUsageFromRateLimitHeaders(httpResponse)
+        case .cliOAuth:
+            return try await fetchCLIOAuthUsage(auth: auth)
 
         case .consoleAPISession:
             // Console API is for billing/credits only, not usage data
